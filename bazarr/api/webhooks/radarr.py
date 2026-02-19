@@ -14,7 +14,14 @@ from ..utils import authenticate
 
 api_ns_webhooks_radarr = Namespace(
     "Webhooks Radarr",
-    description="Webhooks to trigger subtitles search based on Radarr webhooks",
+    description=(
+        "Webhooks to trigger subtitles search based on Radarr webhooks. "
+        "NOTE: This endpoint currently defaults to Radarr instance id=1. "
+        "For multi-instance setups, SignalR is the recommended real-time "
+        "mechanism as it maintains a dedicated, instance-aware connection per "
+        "configured Radarr instance. An 'instance_id' query parameter is "
+        "planned for a future enhancement to support per-instance webhook routing."
+    ),
 )
 
 
@@ -62,7 +69,27 @@ class WebHooksRadarr(Resource):
     @api_ns_webhooks_radarr.response(200, "Success")
     @api_ns_webhooks_radarr.response(401, "Not Authenticated")
     def post(self):
-        """Search for missing subtitles based on Radarr webhooks"""
+        """Search for missing subtitles based on Radarr webhooks.
+
+        **Known limitation — multi-instance support:**
+        This endpoint has no way to identify which Radarr instance sent the
+        webhook, so it always searches across all instances (the composite
+        primary key is (radarrId, radarr_instance_id), but the query here
+        filters only by movie_file_id). In practice this means it behaves as
+        though the event came from the primary (id=1) Radarr instance.
+
+        **Recommended alternative:** SignalR is the primary real-time
+        mechanism for Radarr events. Each configured instance maintains its
+        own SignalR connection that injects the correct radarr_instance_id
+        into every event, giving fully multi-instance-aware processing without
+        any extra configuration.
+
+        **Future enhancement:** A future version will accept an
+        ``instance_id`` query parameter
+        (e.g. ``POST /api/webhooks/radarr?instance_id=2``) so that secondary
+        Radarr instances can send webhooks and have them routed to the correct
+        instance automatically.
+        """
         args = api_ns_webhooks_radarr.payload
         event_type = args.get("eventType")
 
@@ -86,6 +113,12 @@ class WebHooksRadarr(Resource):
         # so we update the movie first if we can.
         radarr_id = args.get("movie", {}).get("id")
 
+        # NOTE: This query does not filter by radarr_instance_id, so it will
+        # match the first row across all instances.  When a movie_file_id is
+        # shared between instances (unlikely but possible) the wrong instance's
+        # record may be updated.  A future enhancement will route webhooks to
+        # the correct instance via an 'instance_id' query parameter; until then
+        # SignalR (which is per-instance) is the recommended real-time mechanism.
         q = select(TableMovies.radarrId, TableMovies.path).where(
             TableMovies.movie_file_id == movie_file_id
         )
